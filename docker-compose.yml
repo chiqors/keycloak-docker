@@ -1,0 +1,57 @@
+services:
+  traefik:
+    image: traefik:v3.5
+    container_name: traefik
+    restart: unless-stopped
+    command:
+      - --configFile=/etc/traefik/traefik.yml
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/acme.json:/acme.json
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - keycloak-network
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.3
+    container_name: keycloak
+    restart: unless-stopped
+    depends_on:
+      - traefik
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}
+      KC_DB_USERNAME: ${DB_USER}
+      KC_DB_PASSWORD: ${DB_PASSWORD}
+      KC_HOSTNAME: ${DOMAIN}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_PASSWORD}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HOSTNAME_STRICT: "false"
+      KC_PROXY_ADDRESS_FORWARDING: "true"
+    command:
+      - start
+      - --http-relative-path=/auth
+    networks:
+      - keycloak-network
+    labels:
+      - "traefik.enable=true"
+      # HTTP router (port 80 -> 8080)
+      - "traefik.http.routers.keycloak-http.rule=Host(`${DOMAIN}`)"
+      - "traefik.http.routers.keycloak-http.entrypoints=web"
+      - "traefik.http.routers.keycloak-http.service=keycloak-http"
+      - "traefik.http.services.keycloak-http.loadbalancer.server.port=8080"
+      # HTTPS router (port 443 -> 8080) - Keycloak handles SSL termination at Traefik level
+      - "traefik.http.routers.keycloak-https.rule=Host(`${DOMAIN}`)"
+      - "traefik.http.routers.keycloak-https.entrypoints=websecure"
+      - "traefik.http.routers.keycloak-https.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.keycloak-https.service=keycloak-https"
+      - "traefik.http.services.keycloak-https.loadbalancer.server.port=8080"
+
+networks:
+  keycloak-network:
+    driver: bridge
